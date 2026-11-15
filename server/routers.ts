@@ -9,6 +9,7 @@ import { marketRouter } from "./routers/market";
 import { notificationsRouter } from "./routers/notifications";
 import { pixDepositsRouter } from "./routers/pixDeposits";
 import { purchasesRouter } from "./routers/purchases";
+import { sandboxSbtcRouter } from "./routers/sandboxSbtc";
 import { redemptionsRouter } from "./routers/redemptions";
 import { treasuryRouter } from "./routers/treasury";
 import { recordAuthEvent } from "./db";
@@ -52,6 +53,7 @@ export const appRouter = router({
   pixDeposits: pixDepositsRouter,
   purchases: purchasesRouter,
   redemptions: redemptionsRouter,
+  sandboxSbtc: sandboxSbtcRouter,
   treasury: treasuryRouter,
 });
 

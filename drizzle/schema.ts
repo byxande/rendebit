@@ -640,7 +640,9 @@ export const xverseActions = mysqlTable("xverse_actions", {
   userId: int("userId")
     .notNull()
     .references(() => users.id),
-  customerWalletId: int("customerWalletId").references(() => customerWallets.id),
+  customerWalletId: int("customerWalletId").references(
+    () => customerWallets.id
+  ),
   actionType: mysqlEnum("actionType", [
     "wallet_connection",
     "withdrawal",
@@ -668,9 +670,7 @@ export const xverseActions = mysqlTable("xverse_actions", {
   providerReference: varchar("providerReference", { length: 180 }),
   failureReason: text("failureReason"),
   metadata: text("metadata"),
-  idempotencyKey: varchar("idempotencyKey", { length: 180 })
-    .notNull()
-    .unique(),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull().unique(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -727,3 +727,10 @@ export type ProfitSweepApproval = typeof profitSweepApprovals.$inferSelect;
 export type DailyReconciliation = typeof dailyReconciliations.$inferSelect;
 export type XverseAction = typeof xverseActions.$inferSelect;
 export type AppNotification = typeof appNotifications.$inferSelect;
+
+export {
+  sandboxSbtcSagas,
+  sandboxSbtcInbox,
+  sandboxSbtcOutbox,
+  sandboxSbtcEvents,
+} from "./sbtcSaga";

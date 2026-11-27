@@ -2,8 +2,8 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
   createRedemptionQuote,
-  getAvailableBtcBalance,
   getCustomerProfile,
+  getYieldLockSummary,
   listOperationalRedemptions,
   listRedemptions,
 } from "../db";
@@ -14,10 +14,14 @@ import { assertBrazilianCustomer } from "../services/brazilEligibility";
 import { getBtcBrlQuote } from "../services/btcBrlQuote";
 
 export const redemptionsRouter = router({
-  summary: protectedProcedure.query(async ({ ctx }) => ({
-    availableBtc: await getAvailableBtcBalance(ctx.user.id),
-    redemptions: await listRedemptions(ctx.user.id),
-  })),
+  summary: protectedProcedure.query(async ({ ctx }) => {
+    const yieldLock = await getYieldLockSummary(ctx.user.id);
+    return {
+      availableBtc: yieldLock.availableBtc,
+      yieldLock,
+      redemptions: await listRedemptions(ctx.user.id),
+    };
+  }),
 
   operationalList: adminProcedure.query(() => listOperationalRedemptions()),
 
@@ -46,6 +50,11 @@ export const redemptionsRouter = router({
     quoteId: z.number().int().positive(),
     idempotencyKey: z.string().min(8).max(120),
     riskAccepted: z.literal(true),
+    earlyExitAccepted: z.boolean(),
+    exitPreview: z.object({
+      earlyExitBtcAmount: z.string().regex(/^\d+\.\d{8}$/),
+      yieldForfeitedBtc: z.string().regex(/^\d+\.\d{8}$/),
+    }),
   })).mutation(async ({ ctx, input }) => {
     try {
       assertBrazilianCustomer(await getCustomerProfile(ctx.user.id), { requirePix: true });
@@ -53,6 +62,8 @@ export const redemptionsRouter = router({
         userId: ctx.user.id,
         quoteId: input.quoteId,
         idempotencyKey: input.idempotencyKey,
+        earlyExitAccepted: input.earlyExitAccepted,
+        exitPreview: input.exitPreview,
       });
     } catch (error) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Falha ao confirmar resgate." });

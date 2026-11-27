@@ -28,7 +28,7 @@ export const authEvents = mysqlTable("auth_events", {
   userId: int("userId")
     .notNull()
     .references(() => users.id),
-  provider: mysqlEnum("provider", ["google", "apple"]).notNull(),
+  provider: mysqlEnum("provider", ["google", "apple", "github"]).notNull(),
   eventType: mysqlEnum("eventType", ["sign_in", "sign_out"]).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
@@ -308,6 +308,15 @@ export const redemptions = mysqlTable("redemptions", {
   pixDestinationMasked: varchar("pixDestinationMasked", {
     length: 120,
   }).notNull(),
+  earlyExitAccepted: boolean("earlyExitAccepted").default(false).notNull(),
+  earlyExitPrincipalBtc: decimal("earlyExitPrincipalBtc", {
+    precision: 30,
+    scale: 8,
+  }).default("0").notNull(),
+  yieldForfeitedBtc: decimal("yieldForfeitedBtc", {
+    precision: 30,
+    scale: 8,
+  }).default("0").notNull(),
   status: mysqlEnum("status", [
     "processing",
     "settled",
@@ -334,6 +343,45 @@ export const redemptions = mysqlTable("redemptions", {
   settledAt: timestamp("settledAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+export const redemptionPositionAllocations = mysqlTable(
+  "redemption_position_allocations",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    redemptionId: int("redemptionId")
+      .notNull()
+      .references(() => redemptions.id),
+    purchaseId: int("purchaseId")
+      .notNull()
+      .references(() => purchases.id),
+    principalBtcAmount: decimal("principalBtcAmount", {
+      precision: 30,
+      scale: 8,
+    }).default("0").notNull(),
+    yieldBtcAmount: decimal("yieldBtcAmount", {
+      precision: 30,
+      scale: 8,
+    }).default("0").notNull(),
+    forfeitedYieldBtcAmount: decimal("forfeitedYieldBtcAmount", {
+      precision: 30,
+      scale: 8,
+    }).default("0").notNull(),
+    earlyExit: boolean("earlyExit").default(false).notNull(),
+    maturityAt: timestamp("maturityAt"),
+    idempotencyKey: varchar("idempotencyKey", { length: 180 })
+      .notNull()
+      .unique(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  table => ({
+    redemptionPurchaseUnique: uniqueIndex(
+      "redemption_position_allocation_unique"
+    ).on(table.redemptionId, table.purchaseId),
+    purchaseIndex: index("redemption_position_allocation_purchase_idx").on(
+      table.purchaseId
+    ),
+  })
+);
 
 export const ledgerEntries = mysqlTable("ledger_entries", {
   id: int("id").autoincrement().primaryKey(),

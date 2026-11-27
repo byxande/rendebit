@@ -23,8 +23,9 @@ export const appRouter = router({
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     providers: publicProcedure.query(() => ({
-      mode: "managed_oauth" as const,
+      mode: "hybrid_oauth" as const,
       providers: SOCIAL_AUTH_PROVIDERS,
+      githubConfigured: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET && process.env.GITHUB_OAUTH_CALLBACK_URLS),
       passwordStoredByRendeBit: false,
     })),
     logout: publicProcedure.mutation(async ({ ctx }) => {

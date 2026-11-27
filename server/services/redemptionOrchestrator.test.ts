@@ -21,7 +21,7 @@ function dependencies() {
   return {
     calls,
     deps: {
-      startRedemption: vi.fn(async () => ({ ...processingRedemption })),
+      startRedemption: vi.fn(async () => ({ ...processingRedemption, startedNow: true })),
       advanceRedemption: vi.fn(async input => { calls.push(`stage:${input.stage}`); return { ...processingRedemption, stage: input.stage }; }),
       settleRedemption: vi.fn(async () => ({ ...processingRedemption, status: "settled", stage: "completed" })),
       failRedemption: vi.fn(async () => undefined),
@@ -47,9 +47,11 @@ function dependencies() {
 describe("confirmRedemptionWorkflow", () => {
   it("faz saída do protocolo, conversão e Pix antes de liquidar", async () => {
     const { deps, calls } = dependencies();
-    const result = await confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key" }, deps as never);
+    const input = { userId: 7, quoteId: 11, idempotencyKey: "redemption-key", earlyExitAccepted: true, exitPreview: { earlyExitBtcAmount: "0.01000000", yieldForfeitedBtc: "0.00000000" } };
+    const result = await confirmRedemptionWorkflow(input, deps as never);
 
     expect(result.status).toBe("settled");
+    expect(deps.startRedemption).toHaveBeenCalledWith(input);
     expect(calls).toEqual([
       "yield-exit", "stage:protocol_exit", "event:sandbox_stacks",
       "conversion", "stage:conversion", "event:sandbox_custody",
@@ -59,21 +61,21 @@ describe("confirmRedemptionWorkflow", () => {
     expect(deps.failRedemption).not.toHaveBeenCalled();
   });
 
-  it("libera a reserva quando falha antes da saída do protocolo", async () => {
+  it("mantém a reserva em revisão quando a resposta do primeiro provedor é incerta", async () => {
     const { deps } = dependencies();
     deps.yieldProvider.exitPosition.mockRejectedValueOnce(new Error("protocol unavailable") as never);
 
-    await expect(confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key" }, deps as never)).rejects.toThrow("protocol unavailable");
+    await expect(confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key", earlyExitAccepted: false, exitPreview: { earlyExitBtcAmount: "0.01000000", yieldForfeitedBtc: "0.00000000" } }, deps as never)).rejects.toThrow("protocol unavailable");
     expect(deps.custody.sellBitcoin).not.toHaveBeenCalled();
     expect(deps.pix.settleCashOut).not.toHaveBeenCalled();
-    expect(deps.failRedemption).toHaveBeenCalledWith(7, 51, "protocol unavailable", false);
+    expect(deps.failRedemption).toHaveBeenCalledWith(7, 51, "protocol unavailable", true);
   });
 
   it("envia para revisão manual quando falha depois da saída do protocolo", async () => {
     const { deps } = dependencies();
     deps.custody.sellBitcoin.mockRejectedValueOnce(new Error("conversion unavailable") as never);
 
-    await expect(confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key" }, deps as never)).rejects.toThrow("conversion unavailable");
+    await expect(confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key", earlyExitAccepted: false, exitPreview: { earlyExitBtcAmount: "0.01000000", yieldForfeitedBtc: "0.00000000" } }, deps as never)).rejects.toThrow("conversion unavailable");
     expect(deps.pix.settleCashOut).not.toHaveBeenCalled();
     expect(deps.failRedemption).toHaveBeenCalledWith(7, 51, "conversion unavailable", true);
   });
@@ -82,7 +84,7 @@ describe("confirmRedemptionWorkflow", () => {
     const { deps } = dependencies();
     deps.startRedemption.mockResolvedValueOnce({ ...processingRedemption, status: "settled", stage: "completed" } as never);
 
-    await confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key" }, deps as never);
+    await confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key", earlyExitAccepted: false, exitPreview: { earlyExitBtcAmount: "0.01000000", yieldForfeitedBtc: "0.00000000" } }, deps as never);
     expect(deps.yieldProvider.exitPosition).not.toHaveBeenCalled();
     expect(deps.settleRedemption).not.toHaveBeenCalled();
   });
@@ -91,7 +93,22 @@ describe("confirmRedemptionWorkflow", () => {
     const { deps } = dependencies();
     delete (deps.yieldProvider as { exitPosition?: unknown }).exitPosition;
 
-    await expect(confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key" }, deps as never)).rejects.toThrow("não oferece saída automatizada");
+    await expect(confirmRedemptionWorkflow({ userId: 7, quoteId: 11, idempotencyKey: "redemption-key", earlyExitAccepted: false, exitPreview: { earlyExitBtcAmount: "0.01000000", yieldForfeitedBtc: "0.00000000" } }, deps as never)).rejects.toThrow("não oferece saída automatizada");
     expect(deps.startRedemption).not.toHaveBeenCalled();
+  });
+
+  it("não repete provedores quando uma chave idempotente já está reservada", async () => {
+    const { deps } = dependencies();
+    deps.startRedemption.mockResolvedValueOnce({ ...processingRedemption, startedNow: false } as never);
+    await expect(confirmRedemptionWorkflow({
+      userId: 7,
+      quoteId: 11,
+      idempotencyKey: "redemption-key",
+      earlyExitAccepted: true,
+      exitPreview: { earlyExitBtcAmount: "0.01000000", yieldForfeitedBtc: "0.00000000" },
+    }, deps as never)).rejects.toThrow("aguarda reconciliação");
+    expect(deps.yieldProvider.exitPosition).not.toHaveBeenCalled();
+    expect(deps.custody.sellBitcoin).not.toHaveBeenCalled();
+    expect(deps.pix.settleCashOut).not.toHaveBeenCalled();
   });
 });

@@ -13,6 +13,11 @@ type RedemptionWorkflowInput = {
   userId: number;
   quoteId: number;
   idempotencyKey: string;
+  earlyExitAccepted: boolean;
+  exitPreview: {
+    earlyExitBtcAmount: string;
+    yieldForfeitedBtc: string;
+  };
 };
 
 type RedemptionWorkflowDependencies = {
@@ -49,11 +54,21 @@ export async function confirmRedemptionWorkflow(
     throw new Error("O provedor de rendimento atual ainda não oferece saída automatizada. Nenhum Pix foi iniciado.");
   }
 
-  const redemption = await dependencies.startRedemption(input);
+  const started = await dependencies.startRedemption(input);
+  const { startedNow, ...redemption } = started;
   if (redemption.status === "settled" && redemption.stage === "completed") return redemption;
   if (redemption.status !== "processing") throw new Error("O resgate já foi encerrado e precisa de reconciliação manual.");
+  if (!startedNow) {
+    throw new Error(
+      redemption.stage === "reserved"
+        ? "Este resgate já está reservado e aguarda reconciliação. Nenhum provedor será acionado novamente."
+        : "Este resgate já está em andamento. Consulte o histórico antes de tentar novamente."
+    );
+  }
 
-  let irreversibleStepCompleted = redemption.stage !== "reserved";
+  // A timeout during the first provider call does not prove that it failed.
+  // Preserve the reservation for manual review rather than releasing it.
+  let irreversibleStepCompleted = true;
   try {
     const protocolExit = await dependencies.yieldProvider.exitPosition({
       redemptionId: redemption.id,

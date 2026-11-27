@@ -17,6 +17,7 @@ import {
   FileDown,
   FileText,
   Fingerprint,
+  Github,
   HelpCircle,
   Gauge,
   Home,
@@ -56,6 +57,7 @@ import {
 } from "@/lib/xverse";
 import RendeBitFooter from "@/components/RendeBitFooter";
 import NotificationCenter, { type AppNotificationView } from "@/components/NotificationCenter";
+import { getYieldMaturityAt, YIELD_LOCK_PERIOD_DAYS } from "@shared/yieldLock";
 import FutureCalculator from "./FutureCalculator";
 import BusinessSolutions from "./BusinessSolutions";
 import {
@@ -83,6 +85,10 @@ type RedemptionStep = "review" | "success";
 type RedemptionQuoteView = {
   id: number;
   btcAmount: string;
+  earlyExit: boolean;
+  earlyExitBtcAmount: string;
+  yieldForfeitedBtc: string;
+  nextMaturityAt: Date | string | null;
   referenceBtcBrl: string;
   grossBrl: string;
   protocolFeeBrl: string;
@@ -118,6 +124,7 @@ type PurchaseRecord = {
   paymentStatus?: "not_started" | "pending" | "approved" | "rejected" | "refunded";
   checkoutUrl?: string | null;
   completed: boolean;
+  activatedAt: Date | string | null;
 };
 
 const navItems: NavItem[] = [
@@ -334,7 +341,9 @@ function YieldSummary({ onRedeem, onDeposit, onAddMoney, onSimulate, btcPriceBrl
         <div className="br-yield-card br-panel">
           <div className="br-card-headline"><span>Rendimento nativo em BTC</span><span className="br-live"><i /> REFERÊNCIA</span></div>
           <strong className="br-yield-number">Até 6% a.a.</strong>
-          <span className="br-yield-btc">Cenário-base de ~3%: ≈ ₿ {formatBtc(nativeYieldBtc)} em 12 meses · valor equivalente em BRL: {currency.format(currentValue * 0.03)}</span>
+          <span className="br-yield-btc">Cenário-base de ~3% em BTC: ≈ ₿ {formatBtc(nativeYieldBtc)} em 12 meses.</span>
+          <span className="br-yield-brl"><small>Equivalente em reais hoje (referência, não rendimento em BRL)</small><b>{currency.format(currentValue * 0.03)}</b></span>
+          <p className="br-home-lock-note">Cada aporte tem prazo de {YIELD_LOCK_PERIOD_DAYS} dias a partir da ativação. Se sair antes, você recebe o principal do lote antecipado, mas perde o rendimento acumulado nele.</p>
           <div className="br-divider" />
           <div className="br-kv"><span>Rendimento nativo em 90 dias</span><b>+0,74%</b></div>
           <div className="br-kv"><span>Conversão BTC/BRL</span><b>{currency.format(btcPriceBrl)}</b></div>
@@ -425,8 +434,8 @@ function LotsPage({ purchases }: { purchases: PurchaseRecord[] }) {
       <div className="br-purchase-summary"><div className="br-panel"><small>Total investido</small><b>{currency.format(totals.invested)}</b><span>{completedPurchases.length} concluídas{pendingPurchases ? ` · ${pendingPurchases} pendentes` : ""}</span></div><div className="br-panel"><small>Valor atual</small><b>{currency.format(totals.current)}</b><span>somente compras concluídas</span></div><div className="br-panel"><small>Resultado estimado</small><b className={totals.gain >= 0 ? "gain" : "loss"}>{formatSignedCurrency(totals.gain)}</b><span>estimativa em BRL</span></div></div>
       <section className="br-panel br-table-card">
         <div className="br-section-head"><div><h2>Compras e ativações</h2><p>Valores demonstrativos atualizados em 08/09/2026.</p></div><button className="br-outline" type="button" onClick={() => toast.success("CSV demonstrativo preparado")}>Exportar CSV <ArrowDownToLine size={16} /></button></div>
-        <div className="br-table-scroll"><table><thead><tr><th>Data</th><th>Aporte em BRL</th><th>Pagamento</th><th>Bitcoin comprado</th><th>Cotação BTC/BRL</th><th>Valor atual</th><th>Resultado</th><th>Status</th></tr></thead><tbody>{purchases.map((purchase) => <tr key={purchase.id}><td><b>{purchase.date}</b></td><td>{currency.format(purchase.invested)}</td><td>{purchase.paymentMethod === "credit_card" ? "Cartão" : "Pix"}</td><td className="mono">{purchase.completed ? `₿ ${formatBtc(purchase.btc)}` : "Aguardando"}</td><td>{currency.format(purchase.quote)}</td><td>{purchase.completed ? currency.format(purchase.currentValue) : "—"}</td><td className={purchase.completed ? (purchase.gain >= 0 ? "gain" : "loss") : ""}>{purchase.completed ? formatSignedCurrency(purchase.gain) : "—"}</td><td><span className={`br-status ${purchase.completed ? "" : "pending"}`}><i />{purchase.status}</span>{purchase.checkoutUrl && !purchase.completed && <button className="br-resume-checkout" type="button" onClick={() => window.location.assign(purchase.checkoutUrl!)}>Continuar pagamento</button>}</td></tr>)}</tbody></table></div>
-        <div className="br-history-disclosure"><ShieldCheck size={17} /><div><b>Rendimento nativo em BTC ativado</b><span>A tela mostra o valor em reais para facilitar a leitura, mas o rendimento é gerado e acumulado em BTC. A trilha técnica de conversão e aplicação permanece verificável na área Segurança.</span></div></div>
+        <div className="br-table-scroll"><table><thead><tr><th>Data</th><th>Aporte em BRL</th><th>Pagamento</th><th>Bitcoin comprado</th><th>Cotação BTC/BRL</th><th>Vencimento</th><th>Valor atual</th><th>Resultado</th><th>Status</th></tr></thead><tbody>{purchases.map((purchase) => { const maturityAt = getYieldMaturityAt(purchase.activatedAt); return <tr key={purchase.id}><td><b>{purchase.date}</b></td><td>{currency.format(purchase.invested)}</td><td>{purchase.paymentMethod === "credit_card" ? "Cartão" : "Pix"}</td><td className="mono">{purchase.completed ? `₿ ${formatBtc(purchase.btc)}` : "Aguardando"}</td><td>{currency.format(purchase.quote)}</td><td>{maturityAt ? maturityAt.toLocaleDateString("pt-BR") : purchase.completed ? "Data não disponível" : "Após ativação"}</td><td>{purchase.completed ? currency.format(purchase.currentValue) : "—"}</td><td className={purchase.completed ? (purchase.gain >= 0 ? "gain" : "loss") : ""}>{purchase.completed ? formatSignedCurrency(purchase.gain) : "—"}</td><td><span className={`br-status ${purchase.completed ? "" : "pending"}`}><i />{purchase.status}</span>{purchase.checkoutUrl && !purchase.completed && <button className="br-resume-checkout" type="button" onClick={() => window.location.assign(purchase.checkoutUrl!)}>Continuar pagamento</button>}</td></tr>; })}</tbody></table></div>
+        <div className="br-history-disclosure"><ShieldCheck size={17} /><div><b>Prazo de 90 dias contado por aporte</b><span>Cada posição tem seu próprio vencimento, contado da ativação confirmada. O principal pode ser solicitado antes, sujeito à liquidez; nesse caso, todo o rendimento acumulado do lote antecipado é perdido.</span></div></div>
       </section>
     </div>
   );
@@ -436,9 +445,12 @@ function RedeemPage({
   amount,
   setAmount,
   availableBtc,
+  lockSummary,
   pixDestination,
   quote,
   quoteSeconds,
+  feedback,
+  showPageFeedback,
   redemptions,
   authenticated,
   loading,
@@ -448,10 +460,28 @@ function RedeemPage({
   amount: string;
   setAmount: (value: string) => void;
   availableBtc: number;
+  lockSummary: {
+    redeemableWithoutForfeitureBtc: number;
+    earlyExitPrincipalBtc: number;
+    nextMaturityAt: Date | string | null;
+    lockPeriodDays: number;
+  };
   pixDestination: string;
   quote: RedemptionQuoteView | null;
   quoteSeconds: number;
-  redemptions: Array<{ id: number; requestedAt: Date; btcAmount: string; netBrl: string; status: string; pixEndToEndId: string | null }>;
+  feedback: { kind: "error" | "info" | "manual_review"; message: string } | null;
+  showPageFeedback: boolean;
+  redemptions: Array<{
+    id: number;
+    requestedAt: Date | string;
+    btcAmount: string;
+    netBrl: string;
+    status: string;
+    pixEndToEndId: string | null;
+    earlyExitAccepted: boolean;
+    earlyExitPrincipalBtc: string;
+    yieldForfeitedBtc: string;
+  }>;
   authenticated: boolean;
   loading: boolean;
   btcPriceBrl: number;
@@ -462,12 +492,16 @@ function RedeemPage({
   const protocolFee = quote ? Number(quote.protocolFeeBrl) : gross * 0.0015;
   const fxFee = quote ? Number(quote.conversionPixFeeBrl) : gross * 0.0045;
   const net = quote ? Number(quote.netBrl) : Math.max(0, gross - protocolFee - fxFee);
+  const nextMaturity = lockSummary.nextMaturityAt ? new Date(lockSummary.nextMaturityAt) : null;
+  const daysToNextMaturity = nextMaturity
+    ? Math.max(0, Math.ceil((nextMaturity.getTime() - Date.now()) / (24 * 60 * 60 * 1000)))
+    : null;
   const formatInput = (value: number) => value.toLocaleString("pt-BR", { minimumFractionDigits: 8, maximumFractionDigits: 8, useGrouping: false });
   const statusLabel = (status: string) => ({ settled: "Pix concluído", processing: "Em processamento", manual_review: "Em revisão", failed: "Não concluído", cancelled: "Cancelado" }[status] ?? status);
   return (
     <div className="br-stack">
-      <section className="br-page-hero compact pix"><div><span className="br-eyebrow">RECEBA NA SUA CONTA PIX</span><h1>Precisou usar seu dinheiro? É só pedir.</h1><p>Antes de confirmar, você vê a cotação, as taxas e o valor líquido em reais. O Pix vai para uma conta verificada no seu nome.</p></div><div className="br-big-icon"><QrCode /></div></section>
-      <div className="br-redemption-status"><ShieldCheck size={17} /><div><b>Resgate protegido por saldo reservado</b><span>O valor só fica indisponível após sua confirmação. Em sandbox, nenhuma transação ou Pix real é enviado.</span></div><strong>Disponível: ₿ {formatBtc(availableBtc)}</strong></div>
+      <section className="br-page-hero compact pix"><div><span className="br-eyebrow">RECEBA NA SUA CONTA PIX</span><h1>Precisou usar seu dinheiro? É só pedir.</h1><p>Cada aporte é um lote separado e tem prazo de {YIELD_LOCK_PERIOD_DAYS} dias, contado da ativação. O principal é o BTC do aporte original: você pode pedir a saída antecipada desse principal, mas perde todo o rendimento acumulado no lote. A liberação também depende de liquidez.</p></div><div className="br-big-icon"><QrCode /></div></section>
+      <div className="br-redemption-status"><ShieldCheck size={17} /><div><b>Prazo de 90 dias por aporte</b><span>Sem perda de rendimento: ₿ {formatBtc(lockSummary.redeemableWithoutForfeitureBtc)}{daysToNextMaturity !== null ? ` · próximo vencimento em ${daysToNextMaturity} ${daysToNextMaturity === 1 ? "dia" : "dias"} (${nextMaturity?.toLocaleDateString("pt-BR")})` : " · nenhum vencimento pendente"}. Saída antecipada: todo o rendimento acumulado do lote antecipado é perdido.</span></div><strong>Disponível: ₿ {formatBtc(availableBtc)}</strong></div>
       <div className="br-redeem-grid">
         <section className="br-panel br-quote-form">
           <span className="br-eyebrow">QUANTO DESEJA RESGATAR?</span>
@@ -475,6 +509,7 @@ function RedeemPage({
           <div className="br-chips"><button type="button" disabled={availableBtc <= 0} onClick={() => setAmount(formatInput(availableBtc * 0.25))}>25%</button><button type="button" disabled={availableBtc <= 0} onClick={() => setAmount(formatInput(availableBtc * 0.5))}>50%</button><button type="button" disabled={availableBtc <= 0} onClick={() => setAmount(formatInput(availableBtc))}>Máximo</button></div>
           <div className="br-pix-account"><div className="br-bank-icon"><Landmark size={20} /></div><div><small>Conta Pix de destino</small><b>{pixDestination || "Conta Pix não verificada"}</b><span>{pixDestination ? "Mesma titularidade verificada no sandbox" : "Confirme seus dados antes de resgatar"}</span></div>{pixDestination ? <BadgeCheck size={21} /> : <ShieldCheck size={21} />}</div>
           <button type="button" className="br-primary full" disabled={authenticated && (numericAmount <= 0 || numericAmount > availableBtc || loading)} onClick={onQuote}>{loading ? <RefreshCw className="animate-spin" size={17} /> : <ArrowRight size={17} />} {authenticated ? "Gerar cotação segura" : "Entrar para resgatar"}</button>
+          {feedback && showPageFeedback && <div className={`br-redemption-feedback ${feedback.kind}`} role={feedback.kind === "info" ? "status" : "alert"} aria-live={feedback.kind === "info" ? "polite" : "assertive"}>{feedback.message}</div>}
           {authenticated && availableBtc <= 0 && <p className="br-inline-error">Faça uma compra sandbox antes de solicitar um resgate.</p>}
           {authenticated && numericAmount > availableBtc && availableBtc > 0 && <p className="br-inline-error">A quantidade informada é maior que o saldo disponível.</p>}
         </section>
@@ -486,12 +521,13 @@ function RedeemPage({
           <div className="br-kv"><span>Resgate do protocolo (0,15%)</span><b>-{currency.format(protocolFee)}</b></div>
           <div className="br-kv"><span>Conversão e Pix (0,45%)</span><b>-{currency.format(fxFee)}</b></div>
           <div className="br-kv total"><span>Valor líquido</span><b>{currency.format(net)}</b></div>
-          <div className="br-warning"><ShieldCheck size={18} /><p><b>{quote ? "Cotação persistida." : "Prévia indicativa."}</b> O valor só é confirmado depois da sua revisão final.</p></div>
+          {quote?.earlyExit && <div className="br-early-exit-warning" role="alert"><LockKeyhole size={18} /><p><b>Saída antecipada de ₿ {quote.earlyExitBtcAmount}.</b> O rendimento acumulado dos lotes antecipados será perdido por inteiro{Number(quote.yieldForfeitedBtc) > 0 ? ` (₿ ${quote.yieldForfeitedBtc} registrado até agora)` : ""}. O cálculo será refeito no momento da confirmação.</p></div>}
+          <div className="br-warning"><ShieldCheck size={18} /><p><b>{quote ? quoteSeconds > 0 ? "Cotação pronta." : "Cotação expirada ou invalidada." : "Prévia indicativa."}</b> O valor só é confirmado depois da sua revisão final. Em sandbox, nenhum BTC, ativo de protocolo ou Pix real é movimentado.</p></div>
         </section>
       </div>
       <section className="br-panel br-table-card br-redemption-history">
         <div className="br-section-head"><div><span className="br-eyebrow">HISTÓRICO DE RESGATES</span><h2>Do pedido à confirmação do Pix</h2></div><span className="br-help-honesty"><ReceiptText size={15} /> Trilha persistida</span></div>
-        {redemptions.length === 0 ? <div className="br-ops-empty">Nenhum resgate solicitado nesta conta.</div> : <div className="br-table-scroll"><table><thead><tr><th>Solicitado em</th><th>Quantidade</th><th>Valor líquido</th><th>Destino</th><th>Status</th><th>Referência</th></tr></thead><tbody>{redemptions.map(item => <tr key={item.id}><td>{new Date(item.requestedAt).toLocaleString("pt-BR")}</td><td className="mono">₿ {item.btcAmount}</td><td><b>{currency.format(Number(item.netBrl))}</b></td><td>{pixDestination || "Conta verificada"}</td><td><span className={`br-status ${item.status === "manual_review" || item.status === "failed" ? "warning" : ""}`}><i />{statusLabel(item.status)}</span></td><td className="mono">{item.pixEndToEndId || "Aguardando"}</td></tr>)}</tbody></table></div>}
+        {redemptions.length === 0 ? <div className="br-ops-empty">Nenhum resgate solicitado nesta conta.</div> : <div className="br-table-scroll"><table><thead><tr><th>Solicitado em</th><th>Quantidade</th><th>Principal antecipado</th><th>Rendimento perdido</th><th>Valor líquido</th><th>Destino</th><th>Status</th><th>Referência</th></tr></thead><tbody>{redemptions.map(item => <tr key={item.id}><td>{new Date(item.requestedAt).toLocaleString("pt-BR")}</td><td className="mono">₿ {item.btcAmount}</td><td className="mono">{Number(item.earlyExitPrincipalBtc) > 0 ? `₿ ${item.earlyExitPrincipalBtc}` : "—"}</td><td className="mono">{Number(item.yieldForfeitedBtc) > 0 ? `₿ ${item.yieldForfeitedBtc}` : "—"}</td><td><b>{currency.format(Number(item.netBrl))}</b></td><td>{pixDestination || "Conta verificada"}</td><td><span className={`br-status ${item.status === "manual_review" || item.status === "failed" ? "warning" : item.earlyExitAccepted ? "warning" : ""}`}><i />{item.earlyExitAccepted ? `Antecipado · ${statusLabel(item.status)}` : statusLabel(item.status)}</span>{item.status === "manual_review" && <small className="br-manual-review-note">Não repita o pedido. Aguarde a revisão; atendimento indisponível nesta demonstração.</small>}</td><td className="mono">{item.pixEndToEndId || "Aguardando"}</td></tr>)}</tbody></table></div>}
       </section>
     </div>
   );
@@ -579,7 +615,7 @@ function FiscalPage() {
           <div className="br-report-lines"><i /><i /><i /><i /></div>
           <div className="br-report-seal"><FileCheck2 /><span>Conciliação por lote concluída</span></div>
         </section>
-        <section className="br-panel br-report-actions"><span className="br-eyebrow">PRONTO PARA EXPORTAR</span><h2>Pacote fiscal completo</h2><ul><li><Check /> Bens e Direitos em BRL</li><li><Check /> Memória de cálculo por lote</li><li><Check /> Resgates e conversões realizados</li><li><Check /> Extrato anual das taxas</li><li><Check /> Arquivo auxiliar em CSV</li></ul><button className="br-primary full" type="button" onClick={() => toast.success("PDF demonstrativo gerado")}>Baixar relatório em PDF <ArrowDownToLine size={17} /></button><button className="br-outline full" type="button" onClick={() => toast.info("Compartilhamento seguro disponível na versão completa")}>Compartilhar com contador</button><p className="br-legal-note">Material informativo demonstrativo. A classificação tributária deve ser validada por profissional habilitado.</p></section>
+        <section className="br-panel br-report-actions"><span className="br-eyebrow">DEMONSTRATIVO</span><h2>Prévia do pacote fiscal</h2><ul><li><Check /> Bens e Direitos em BRL</li><li><Check /> Memória de cálculo por lote</li><li><Check /> Resgates e conversões realizados</li><li><Check /> Extrato anual das taxas</li><li><Check /> Arquivo auxiliar em CSV</li></ul><button className="br-primary full" type="button" disabled title="O PDF ainda não está disponível nesta versão demonstrativa">Relatório em PDF indisponível</button><button className="br-outline full" type="button" disabled title="O compartilhamento ainda não está disponível nesta versão demonstrativa">Compartilhamento indisponível</button><p className="br-legal-note">Prévia demonstrativa: arquivo e compartilhamento ainda não estão disponíveis. A classificação tributária deve ser validada por profissional habilitado.</p></section>
       </div>
     </div>
   );
@@ -835,6 +871,7 @@ export default function BitcoinYield() {
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [loginProviderError, setLoginProviderError] = useState<string | null>(null);
   const [focusNotificationActionId, setFocusNotificationActionId] = useState<number | null>(null);
   const [loginOpen, setLoginOpen] = useState(() => new URLSearchParams(window.location.search).get("login") === "1");
   const pixStatusRef = useRef<Record<number, PixDepositRecord["status"]>>({});
@@ -857,14 +894,21 @@ export default function BitcoinYield() {
   const [redemptionQuote, setRedemptionQuote] = useState<RedemptionQuoteView | null>(null);
   const [redemptionQuoteSeconds, setRedemptionQuoteSeconds] = useState(0);
   const [redemptionRiskAccepted, setRedemptionRiskAccepted] = useState(false);
-  const [completedRedemption, setCompletedRedemption] = useState<{ pixEndToEndId: string | null; netBrl: string } | null>(null);
+  const [earlyExitAccepted, setEarlyExitAccepted] = useState(false);
+  const [redemptionFeedback, setRedemptionFeedback] = useState<{ kind: "error" | "info" | "manual_review"; message: string } | null>(null);
+  const [completedRedemption, setCompletedRedemption] = useState<{
+    pixEndToEndId: string | null;
+    netBrl: string;
+    earlyExitPrincipalBtc: string;
+    yieldForfeitedBtc: string;
+  } | null>(null);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(initialPurchases);
   const [legalName, setLegalName] = useState("Alexandre Bastos");
   const [cpfMasked, setCpfMasked] = useState("•••.482.•••-••");
   const [pixAccount, setPixAccount] = useState("Banco Inter •••• 4821");
   const [serverQuote, setServerQuote] = useState<Awaited<ReturnType<typeof createQuoteMutation.mutateAsync>> | null>(null);
   const activeLabel = useMemo(() => navItems.find((item) => item.id === section)?.label ?? "Visão geral", [section]);
-  const loginProviderLabel = user?.loginMethod?.toLowerCase().includes("apple") ? "Conta Apple" : user?.loginMethod?.toLowerCase().includes("google") ? "Conta Google" : "Conta autenticada";
+  const loginProviderLabel = user?.loginMethod?.toLowerCase().includes("github") ? "Conta GitHub" : user?.loginMethod?.toLowerCase().includes("apple") ? "Conta Apple" : user?.loginMethod?.toLowerCase().includes("google") ? "Conta Google" : "Conta autenticada";
   const liveBtcBrl = marketQuoteQuery.data?.priceBrl ?? FALLBACK_BTC_BRL;
   const pendingPixDeposit = isAuthenticated
     ? pixDepositsQuery.data?.deposits.find(item => item.status === "awaiting_payment" && new Date(item.expiresAt).getTime() > dashboardNow) ?? null
@@ -1096,9 +1140,9 @@ export default function BitcoinYield() {
       });
       setLoginOpen(true);
     } else if (authResult === "provider-unsupported") {
-      toast.error("Use Google ou Apple para entrar", {
-        description: "Esses são os dois métodos aceitos pela RendeBit neste momento.",
-      });
+      setLoginProviderError(provider === "github"
+        ? "A entrada pelo GitHub ainda depende da configuração e das credenciais do provedor. Por enquanto, tente Google ou Apple."
+        : "Este provedor ainda não está disponível. Por enquanto, tente Google ou Apple.");
       setLoginOpen(true);
     } else {
       toast.error("Não conseguimos concluir seu acesso", {
@@ -1142,6 +1186,7 @@ export default function BitcoinYield() {
         paymentStatus: item.paymentStatus,
         checkoutUrl: item.checkoutUrl,
         completed,
+        activatedAt: item.settledAt ?? null,
       };
     }));
   }, [purchasesQuery.data, liveBtcBrl]);
@@ -1188,7 +1233,21 @@ export default function BitcoinYield() {
   }
 
   function requestLogin() {
+    setLoginProviderError(null);
     setLoginOpen(true);
+  }
+
+  function beginSocialLogin(provider: "google" | "apple" | "github") {
+    setLoginProviderError(null);
+    setLoginOpen(false);
+    try {
+      startLogin(provider);
+    } catch {
+      setLoginOpen(true);
+      setLoginProviderError(provider === "github"
+        ? "Não foi possível abrir o GitHub. A entrada depende da configuração e das credenciais do provedor; por enquanto, tente Google ou Apple."
+        : "Não foi possível abrir o portal de entrada. Tente novamente ou escolha outro provedor.");
+    }
   }
 
   async function signOut() {
@@ -1247,41 +1306,92 @@ export default function BitcoinYield() {
     }
     const btcAmount = Number(amount.replace(",", "."));
     if (!Number.isFinite(btcAmount) || btcAmount <= 0) {
-      toast.error("Informe uma quantidade de Bitcoin maior que zero.");
+      setRedemptionFeedback({ kind: "error", message: "Informe uma quantidade de Bitcoin maior que zero." });
       return;
     }
+    await requestRedemptionQuote(btcAmount);
+  }
+
+  async function requestRedemptionQuote(btcAmount: number, messageOnSuccess?: string) {
+    setRedemptionQuoteSeconds(0);
+    setRedemptionRiskAccepted(false);
+    setEarlyExitAccepted(false);
     try {
       const quote = await createRedemptionQuoteMutation.mutateAsync({ btcAmount, idempotencyKey: `redemption-quote-${crypto.randomUUID()}` });
       setRedemptionQuote(quote);
       setRedemptionQuoteSeconds(Math.max(0, Math.floor((new Date(quote.expiresAt).getTime() - Date.now()) / 1000)));
       setRedemptionRiskAccepted(false);
+      setEarlyExitAccepted(false);
+      setRedemptionFeedback(messageOnSuccess ? { kind: "info", message: messageOnSuccess } : null);
       setCompletedRedemption(null);
       setRedemptionStep("review");
       setRedeemOpen(true);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível gerar a cotação de resgate.");
+      const message = error instanceof Error ? error.message : "Não foi possível gerar a cotação de resgate.";
+      setRedemptionFeedback({ kind: "error", message });
     }
   }
 
   async function confirmRedemption() {
     if (!redemptionQuote || !redemptionRiskAccepted || redemptionQuoteSeconds <= 0) return;
+    const quoteBeingConfirmed = redemptionQuote;
     try {
       const result = await confirmRedemptionMutation.mutateAsync({
-        quoteId: redemptionQuote.id,
-        idempotencyKey: `redemption-${crypto.randomUUID()}`,
+        quoteId: quoteBeingConfirmed.id,
+        idempotencyKey: `redemption-${user?.id ?? "customer"}-quote-${quoteBeingConfirmed.id}`,
         riskAccepted: true,
+        earlyExitAccepted,
+        exitPreview: {
+          earlyExitBtcAmount: quoteBeingConfirmed.earlyExitBtcAmount,
+          yieldForfeitedBtc: quoteBeingConfirmed.yieldForfeitedBtc,
+        },
       });
       await Promise.all([
         utils.redemptions.summary.invalidate(),
         utils.purchases.ledger.invalidate(),
         user?.role === "admin" ? utils.treasury.ledger.invalidate() : Promise.resolve(),
       ]);
-      setCompletedRedemption({ pixEndToEndId: result.pixEndToEndId, netBrl: result.netBrl });
+      setCompletedRedemption({
+        pixEndToEndId: result.pixEndToEndId,
+        netBrl: result.netBrl,
+        earlyExitPrincipalBtc: result.earlyExitPrincipalBtc,
+        yieldForfeitedBtc: result.yieldForfeitedBtc,
+      });
       setRedemptionStep("success");
+      setRedemptionFeedback(null);
       toast.success("Resgate sandbox concluído", { description: "A trilha completa foi persistida sem enviar um Pix real." });
     } catch (error) {
-      await utils.redemptions.summary.invalidate();
-      toast.error(error instanceof Error ? error.message : "Não foi possível confirmar o resgate sandbox.");
+      const message = error instanceof Error ? error.message : "Não foi possível confirmar o resgate sandbox.";
+      setRedemptionQuoteSeconds(0);
+      setRedemptionRiskAccepted(false);
+      setEarlyExitAccepted(false);
+      const refreshedSummary = await redemptionsQuery.refetch().catch(() => null);
+      const relatedRequest = refreshedSummary?.data?.redemptions.find(item => item.quoteId === quoteBeingConfirmed.id);
+      const needsManualReview = relatedRequest?.status === "manual_review"
+        || relatedRequest?.status === "processing"
+        || relatedRequest?.status === "settled"
+        || /revisão manual|reconciliação manual/i.test(message);
+
+      if (needsManualReview) {
+        setRedemptionFeedback({
+          kind: "manual_review",
+          message: relatedRequest?.status === "settled"
+            ? "Este pedido já consta como concluído no histórico do sandbox. Não gere outra cotação nem repita o pedido de Pix. Nenhum Pix real foi enviado."
+            : "Este pedido precisa de revisão manual. Não gere outra cotação nem repita o pedido de Pix. Confira o histórico de resgates para acompanhar o status; o atendimento ainda não está disponível nesta versão demonstrativa.",
+        });
+        return;
+      }
+
+      setRedemptionFeedback({
+        kind: "error",
+        message: `${message} A cotação anterior foi invalidada. Confira o histórico antes de qualquer novo pedido.`,
+      });
+      if (/saldo ou o rendimento acumulado mudou|revise novamente antes de confirmar|confirme que aceita perder todo o rendimento/i.test(message)) {
+        await requestRedemptionQuote(
+          Number(quoteBeingConfirmed.btcAmount),
+          "A situação dos lotes mudou. Uma nova cotação foi obtida; confira os valores e marque novamente os aceites. Nada foi confirmado automaticamente."
+        );
+      }
     }
   }
 
@@ -1378,7 +1488,7 @@ export default function BitcoinYield() {
         <button className="br-profile" type="button" onClick={requestLogin}><div className="br-avatar">{user?.name?.slice(0, 2).toUpperCase() || "AB"}</div><div><b>Olá, {user?.name?.split(" ")[0] || "Alexandre"}</b><span>{isAuthenticated ? loginProviderLabel : "Modo de leitura"} <BadgeCheck size={13} /></span></div><ChevronDown size={16} /></button>
         <nav>{navItems.map(({ id, label, icon: Icon }) => <button className={section === id ? "active" : ""} key={id} onClick={() => navigate(id)} type="button"><Icon size={19} /><span>{label}</span>{id === "empresas" && <em>B2B</em>}</button>)}</nav>
         <div className="br-sidebar-security"><ShieldCheck /><div><b>Feita para brasileiros</b><span>CPF, Pix, BRL e atendimento em português.</span></div></div>
-        <div className="br-sidebar-footer"><button type="button" onClick={() => toast.success("Pode contar com a gente", { description: "O atendimento em português será conectado na próxima etapa." })}>Fale com a gente</button>{user?.role === "admin" && <button type="button" onClick={() => { window.location.href = "/operacao"; }}>Operação</button>}<span>v0.3 Brasil · sandbox</span></div>
+        <div className="br-sidebar-footer"><button type="button" disabled title="Atendimento ainda não disponível nesta demonstração">Atendimento indisponível</button>{user?.role === "admin" && <button type="button" onClick={() => { window.location.href = "/operacao"; }}>Operação</button>}<span>v0.3 Brasil · sandbox</span></div>
       </aside>
 
       <main className="br-main">
@@ -1390,7 +1500,7 @@ export default function BitcoinYield() {
           {section === "mercado" && <Suspense fallback={<section className="br-panel btc-chart-loading"><RefreshCw className="spinning" /><b>Abrindo o mercado para você…</b></section>}><BtcMarketChart /></Suspense>}
           {section === "simulador" && <FutureCalculator />}
           {section === "lotes" && <LotsPage purchases={purchases} />}
-          {section === "resgate" && <RedeemPage amount={amount} setAmount={value => { setAmount(value); setRedemptionQuote(null); }} availableBtc={isAuthenticated ? redemptionsQuery.data?.availableBtc ?? 0 : 0.284215} pixDestination={profileQuery.data?.pixAccountMasked ?? ""} quote={redemptionQuote} quoteSeconds={redemptionQuoteSeconds} redemptions={redemptionsQuery.data?.redemptions ?? []} authenticated={isAuthenticated} loading={createRedemptionQuoteMutation.isPending || redemptionsQuery.isLoading} btcPriceBrl={liveBtcBrl} onQuote={() => void prepareRedemption()} />}
+          {section === "resgate" && <RedeemPage amount={amount} setAmount={value => { setAmount(value); setRedemptionQuote(null); }} availableBtc={isAuthenticated ? redemptionsQuery.data?.availableBtc ?? 0 : 0.284215} lockSummary={redemptionsQuery.data?.yieldLock ?? { redeemableWithoutForfeitureBtc: 0, earlyExitPrincipalBtc: 0, nextMaturityAt: null, lockPeriodDays: 90 }} pixDestination={profileQuery.data?.pixAccountMasked ?? ""} quote={redemptionQuote} quoteSeconds={redemptionQuoteSeconds} feedback={redemptionFeedback} showPageFeedback={!redeemOpen} redemptions={redemptionsQuery.data?.redemptions ?? []} authenticated={isAuthenticated} loading={createRedemptionQuoteMutation.isPending || redemptionsQuery.isLoading} btcPriceBrl={liveBtcBrl} onQuote={() => void prepareRedemption()} />}
           {section === "fiscal" && <FiscalPage />}
           {section === "reservas" && <ReservesPage wallets={walletsQuery.data ?? []} settlements={walletSettlementsQuery.data ?? []} xverseActions={xverseActionsQuery.data ?? []} authenticated={isAuthenticated} saving={saveStacksWalletMutation.isPending} connectingXverse={connectingXverse} xversePermissionGranted={xversePermissionGranted} permissionLoading={permissionLoading} onSaveWallet={input => saveStacksWalletMutation.mutate(input)} onConnectXverse={() => void connectCustomerXverse()} onRequestPermission={() => void requestCustomerXversePermission()} onRevokePermission={() => void revokeCustomerXversePermission()} onSignAction={signCustomerXverseAction} focusActionId={focusNotificationActionId} onFocusActionConsumed={() => setFocusNotificationActionId(null)} onLogin={requestLogin} />}
           {section === "empresas" && <BusinessPage />}
@@ -1405,7 +1515,7 @@ export default function BitcoinYield() {
             <div className="br-login-shield"><UserRound /></div>
             <DialogHeader><DialogTitle>Sua conta RendeBit</DialogTitle><DialogDescription>Está tudo certo por aqui. Confira como você entrou e os dados básicos vinculados à sua sessão.</DialogDescription></DialogHeader>
             <div className="br-account-detail">
-              <div className={`br-provider-mark ${user?.loginMethod === "apple" ? "apple" : "google"}`}>{user?.loginMethod === "apple" ? "A" : "G"}</div>
+              <div className={`br-provider-mark ${user?.loginMethod?.toLowerCase().includes("github") ? "github" : user?.loginMethod?.toLowerCase().includes("apple") ? "apple" : "google"}`}>{user?.loginMethod?.toLowerCase().includes("github") ? <Github size={18} aria-hidden="true" /> : user?.loginMethod?.toLowerCase().includes("apple") ? "A" : "G"}</div>
               <div><span>Conectada com</span><b>{loginProviderLabel}</b><small>{user?.email || "E-mail protegido pelo provedor"}</small></div>
               <BadgeCheck />
             </div>
@@ -1413,12 +1523,14 @@ export default function BitcoinYield() {
             <button className="br-signout-button" type="button" onClick={() => void signOut()} disabled={authLoading}><LogOut size={16} /> {authLoading ? "Saindo…" : "Sair desta conta"}</button>
           </> : <>
             <div className="br-login-shield"><LockKeyhole /></div>
-            <DialogHeader><DialogTitle>Que bom ter você por aqui</DialogTitle><DialogDescription>Escolha Google/Gmail ou Apple ID. Na próxima tela, confirme a mesma opção no portal seguro.</DialogDescription></DialogHeader>
+            <DialogHeader><DialogTitle>Que bom ter você por aqui</DialogTitle><DialogDescription>Escolha Google/Gmail, Apple ID ou GitHub. Google e Apple estão disponíveis no portal seguro; GitHub depende da configuração do provedor e das credenciais antes de funcionar.</DialogDescription></DialogHeader>
             <div className="br-social-login">
-              <button type="button" onClick={() => { setLoginOpen(false); startLogin("google"); }}><span className="br-google-mark">G</span><b>Entrar com Google</b><small>Gmail ou Google Workspace</small><ArrowRight size={16} /></button>
-              <button type="button" onClick={() => { setLoginOpen(false); startLogin("apple"); }}><span className="br-apple-mark">A</span><b>Entrar com Apple ID</b><small>Use “Continuar com Apple” no portal</small><ArrowRight size={16} /></button>
+              <button type="button" onClick={() => beginSocialLogin("google")}><span className="br-google-mark">G</span><b>Entrar com Google</b><small>Gmail ou Google Workspace</small><ArrowRight size={16} /></button>
+              <button type="button" onClick={() => beginSocialLogin("apple")}><span className="br-apple-mark">A</span><b>Entrar com Apple ID</b><small>Use “Continuar com Apple” no portal</small><ArrowRight size={16} /></button>
+              <button type="button" onClick={() => beginSocialLogin("github")}><span className="br-github-mark"><Github size={18} aria-hidden="true" /></span><b>Entrar com GitHub</b><small>Disponibilidade depende da configuração e das credenciais do provedor</small><ArrowRight size={16} /></button>
             </div>
-            <div className="br-login-note"><ShieldCheck size={15} /><span>A RendeBit não recebe nem guarda sua senha. O acesso acontece no portal oficial e voltamos apenas com nome, e-mail autorizado e identificador da conta.</span></div>
+            {loginProviderError && <p className="br-login-provider-error" role="alert" aria-live="assertive">{loginProviderError}</p>}
+            <div className="br-login-note"><ShieldCheck size={15} /><span>A RendeBit não recebe nem guarda sua senha. O acesso acontece no portal oficial e voltamos apenas com nome, e-mail autorizado e identificador da conta. Se o provedor GitHub não estiver configurado, você retornará com uma mensagem informando que o acesso não está disponível.</span></div>
           </>}
         </DialogContent>
       </Dialog>
@@ -1426,15 +1538,17 @@ export default function BitcoinYield() {
       <Dialog open={redeemOpen} onOpenChange={open => { setRedeemOpen(open); if (!open && redemptionStep === "success") { setRedemptionQuote(null); setRedemptionQuoteSeconds(0); setCompletedRedemption(null); } }}>
         <DialogContent className="br-confirm-dialog br-redemption-dialog">
           {redemptionStep === "review" && redemptionQuote && <>
-            <div className="br-redemption-progress"><span className="done"><i><Check size={11} /></i> Saldo reservado</span><b /><span className="active"><i>2</i> Sua confirmação</span><b /><span><i>3</i> Pix sandbox</span></div>
+            <div className="br-redemption-progress" aria-label={redemptionQuoteSeconds > 0 ? "Cotação pronta, aguardando sua confirmação" : "Cotação expirada ou invalidada, nova cotação necessária"}><span className={redemptionQuoteSeconds > 0 ? "done" : "active"}><i>{redemptionQuoteSeconds > 0 ? <Check size={11} /> : "1"}</i> {redemptionQuoteSeconds > 0 ? "Cotação pronta" : "Nova cotação necessária"}</span><b /><span className={redemptionQuoteSeconds > 0 ? "active" : ""}><i>2</i> Sua confirmação</span><b /><span><i>3</i> Pix sandbox</span></div>
             <DialogHeader><DialogTitle>Revise seu resgate via Pix</DialogTitle><DialogDescription>A cotação e a conta de destino foram verificadas. Nenhum ativo ou Pix real será movimentado neste ambiente.</DialogDescription></DialogHeader>
-            <div className="br-confirm-summary"><div><span>Quantidade reservada</span><b>₿ {redemptionQuote.btcAmount}</b></div><div><span>Conta Pix verificada</span><b>{redemptionQuote.pixDestinationMasked}</b></div><div><span>Valor bruto</span><b>{currency.format(Number(redemptionQuote.grossBrl))}</b></div><div><span>Taxas totais</span><b>− {currency.format(Number(redemptionQuote.protocolFeeBrl) + Number(redemptionQuote.conversionPixFeeBrl))}</b></div><div className="total"><span>Valor líquido no Pix</span><b>{currency.format(Number(redemptionQuote.netBrl))}</b></div></div>
-            <div className={`br-quote-expiry ${redemptionQuoteSeconds === 0 ? "expired" : ""}`}><RefreshCw size={15} /><span>{redemptionQuoteSeconds > 0 ? `Cotação válida por ${redemptionQuoteSeconds} segundos` : "Esta cotação expirou. Gere uma nova para continuar."}</span></div>
+            <div className="br-confirm-summary"><div><span>Quantidade a resgatar</span><b>₿ {redemptionQuote.btcAmount}</b></div><div><span>Conta Pix verificada</span><b>{redemptionQuote.pixDestinationMasked}</b></div>{redemptionQuote.earlyExit && <><div><span>Principal em saída antecipada</span><b>₿ {redemptionQuote.earlyExitBtcAmount}</b></div><div className="br-loss-row"><span>Rendimento acumulado que será perdido</span><b>− ₿ {redemptionQuote.yieldForfeitedBtc}</b></div></>}<div><span>Valor bruto</span><b>{currency.format(Number(redemptionQuote.grossBrl))}</b></div><div><span>Taxas totais</span><b>− {currency.format(Number(redemptionQuote.protocolFeeBrl) + Number(redemptionQuote.conversionPixFeeBrl))}</b></div><div className="total"><span>Valor líquido no Pix</span><b>{currency.format(Number(redemptionQuote.netBrl))}</b></div></div>
+            <div className={`br-quote-expiry ${redemptionQuoteSeconds === 0 ? "expired" : ""}`}><RefreshCw size={15} /><span>{redemptionQuoteSeconds > 0 ? `Cotação pronta · válida por ${redemptionQuoteSeconds} segundos` : "Cotação expirada ou invalidada. Gere outra para continuar."}</span></div>
+            {redemptionFeedback && <div className={`br-redemption-feedback ${redemptionFeedback.kind}`} role={redemptionFeedback.kind === "info" ? "status" : "alert"} aria-live={redemptionFeedback.kind === "info" ? "polite" : "assertive"}>{redemptionFeedback.message}</div>}
             <label className="br-risk-check"><input type="checkbox" checked={redemptionRiskAccepted} onChange={event => setRedemptionRiskAccepted(event.target.checked)} /><span>Confirmo a conta Pix de destino e entendo que preço, liquidez e prazo podem variar em uma operação real.</span></label>
-            {redemptionQuoteSeconds === 0 ? <button className="br-outline full" type="button" onClick={() => void prepareRedemption()} disabled={createRedemptionQuoteMutation.isPending}><RefreshCw className={createRedemptionQuoteMutation.isPending ? "animate-spin" : ""} size={15} /> Gerar nova cotação</button> : <button className="br-primary full" type="button" onClick={() => void confirmRedemption()} disabled={!redemptionRiskAccepted || confirmRedemptionMutation.isPending}>{confirmRedemptionMutation.isPending ? <RefreshCw className="animate-spin" size={17} /> : <Check size={17} />} Confirmar resgate sandbox</button>}
+            {redemptionQuote.earlyExit && <label className="br-early-exit-accept"><input type="checkbox" checked={earlyExitAccepted} onChange={event => setEarlyExitAccepted(event.target.checked)} /><span><b>Confirmo a saída antecipada.</b> Sei que estou resgatando ₿ {redemptionQuote.earlyExitBtcAmount} antes de completar 90 dias e aceito perder integralmente o rendimento acumulado dos lotes antecipados{Number(redemptionQuote.yieldForfeitedBtc) > 0 ? `, atualmente estimado em ₿ ${redemptionQuote.yieldForfeitedBtc}` : ""}. O cálculo final será refeito no momento da reserva.</span></label>}
+            {redemptionFeedback?.kind === "manual_review" ? <button className="br-outline full" type="button" onClick={() => { setRedeemOpen(false); setRedemptionQuote(null); setRedemptionQuoteSeconds(0); navigate("resgate"); }}><ReceiptText size={15} /> Acompanhar no histórico de resgates</button> : redemptionQuoteSeconds === 0 ? <button className="br-outline full" type="button" onClick={() => void prepareRedemption()} disabled={createRedemptionQuoteMutation.isPending}><RefreshCw className={createRedemptionQuoteMutation.isPending ? "animate-spin" : ""} size={15} /> Gerar nova cotação</button> : <button className="br-primary full" type="button" onClick={() => void confirmRedemption()} disabled={!redemptionRiskAccepted || (redemptionQuote.earlyExit && !earlyExitAccepted) || confirmRedemptionMutation.isPending}>{confirmRedemptionMutation.isPending ? <RefreshCw className="animate-spin" size={17} /> : <Check size={17} />} Confirmar resgate sandbox</button>}
             <button className="br-dialog-cancel" type="button" onClick={() => setRedeemOpen(false)}>Voltar sem confirmar</button>
           </>}
-          {redemptionStep === "success" && completedRedemption && <div className="br-purchase-success"><div className="br-success-icon"><CircleCheckBig /></div><span className="br-eyebrow">RESGATE CONCLUÍDO NO SANDBOX</span><h2>Seu Pix foi simulado.</h2><p>A saída do rendimento, a conversão e o Pix foram registrados com referências independentes e chaves idempotentes.</p><div className="br-success-values"><div><span>Valor líquido</span><b>{currency.format(Number(completedRedemption.netBrl))}</b></div><div><span>Destino</span><b>{redemptionQuote?.pixDestinationMasked}</b></div><div><span>Referência Pix</span><b className="gain">{completedRedemption.pixEndToEndId || "Simulada"}</b></div></div><button className="br-primary full" type="button" onClick={() => { setRedeemOpen(false); setRedemptionQuote(null); setRedemptionQuoteSeconds(0); setCompletedRedemption(null); navigate("resgate"); }}>Ver histórico de resgates <ArrowRight size={17} /></button><button className="br-dialog-cancel" type="button" onClick={() => { setRedeemOpen(false); setRedemptionQuote(null); setRedemptionQuoteSeconds(0); setCompletedRedemption(null); }}>Voltar para a conta</button></div>}
+          {redemptionStep === "success" && completedRedemption && <div className="br-purchase-success"><div className="br-success-icon"><CircleCheckBig /></div><span className="br-eyebrow">RESGATE REGISTRADO NO SANDBOX</span><h2>Pedido demonstrativo concluído.</h2><p>Os passos de saída do rendimento, conversão e Pix foram registrados no sandbox. Nenhum Pix real foi enviado.</p><div className="br-success-values"><div><span>Valor líquido</span><b>{currency.format(Number(completedRedemption.netBrl))}</b></div>{Number(completedRedemption.earlyExitPrincipalBtc) > 0 && <div><span>Principal em saída antecipada</span><b>₿ {completedRedemption.earlyExitPrincipalBtc}</b></div>}{Number(completedRedemption.yieldForfeitedBtc) > 0 && <div className="br-loss-row"><span>Rendimento perdido integralmente</span><b>− ₿ {completedRedemption.yieldForfeitedBtc}</b></div>}<div><span>Destino</span><b>{redemptionQuote?.pixDestinationMasked}</b></div><div><span>Referência Pix sandbox</span><b className="gain">{completedRedemption.pixEndToEndId || "Simulada"}</b></div></div>{Number(completedRedemption.earlyExitPrincipalBtc) > 0 && <p className="br-success-forfeiture-note">O rendimento acumulado associado aos lotes antecipados foi integralmente removido do saldo elegível e registrado no histórico.</p>}<button className="br-primary full" type="button" onClick={() => { setRedeemOpen(false); setRedemptionQuote(null); setRedemptionQuoteSeconds(0); setCompletedRedemption(null); navigate("resgate"); }}>Ver histórico de resgates <ArrowRight size={17} /></button><button className="br-dialog-cancel" type="button" onClick={() => { setRedeemOpen(false); setRedemptionQuote(null); setRedemptionQuoteSeconds(0); setCompletedRedemption(null); }}>Voltar para a conta</button></div>}
         </DialogContent>
       </Dialog>
       <Dialog open={addMoneyOpen} onOpenChange={setAddMoneyOpen}>
@@ -1541,7 +1655,7 @@ function HelpPage({ onNavigate }: { onNavigate: (section: SectionId) => void }) 
     {
       category: "Resgates",
       question: "Posso resgatar quando quiser?",
-      answer: "Você pode solicitar um resgate quando quiser, mas a conclusão depende de liquidez, cotação, parceiro de conversão, rede e controles de segurança. Por isso, o produto não deve prometer Pix instantâneo em qualquer situação. Antes da confirmação, você verá o valor líquido estimado e as taxas.",
+      answer: "Cada aporte forma um lote próprio e tem prazo obrigatório de 90 dias, contado da ativação confirmada. Principal é a quantidade de BTC do aporte original, antes do rendimento. Você pode pedir a saída desse principal antes do prazo, mas perde todo o rendimento acumulado no lote antecipado. Ao completar 90 dias, o rendimento daquele lote fica liberado. A conclusão do Pix ainda depende de cotação, liquidez, parceiro de conversão, rede usada na transferência e controles de segurança; antes de confirmar, você verá o valor líquido, os descontos e qualquer perda de rendimento.",
     },
     {
       category: "Resgates",
@@ -1610,9 +1724,9 @@ function HelpPage({ onNavigate }: { onNavigate: (section: SectionId) => void }) 
       <section className="br-help-shortcuts"><div className="br-help-shortcuts-head"><div><span className="br-eyebrow">ATALHOS PARA VOCÊ</span><h2>Por onde quer começar?</h2></div><button type="button" onClick={() => onNavigate("mercado")}>Ver gráfico do Bitcoin <ArrowRight size={15} /></button></div><div className="br-help-shortcut-grid">{shortcuts.map(({ icon: Icon, ...item }) => <button type="button" key={item.title} onClick={() => openShortcut({ icon: Icon, ...item })}><span><Icon size={20} /></span><div><b>{item.title}</b><small>{item.text}</small></div><ArrowRight size={16} /></button>)}</div></section>
       <div className="br-help-layout">
         <aside className="br-help-categories"><span className="br-eyebrow">ESCOLHA UM ASSUNTO</span>{categories.map((item) => <button className={category === item ? "active" : ""} type="button" key={item} onClick={() => setCategory(item)}>{item}<span>{item === "Todas" ? faqs.length : faqs.filter((faq) => faq.category === item).length}</span></button>)}</aside>
-        <section className="br-help-list"><div className="br-help-list-head"><div><span className="br-eyebrow">RESPOSTAS DIRETAS</span><h2>{filtered.length} {filtered.length === 1 ? "resposta para você" : "respostas para você"}</h2></div><span className="br-help-honesty"><HelpCircle size={15} /> Explicado com clareza</span></div>{filtered.length === 0 ? <div className="br-panel br-help-empty"><HelpCircle /><h3>Ainda não achamos essa resposta.</h3><p>Tente usar palavras como Pix, segurança, rendimento ou impostos. Se preferir, fale com a gente.</p><button type="button" className="br-outline" onClick={() => { setQuery(""); setCategory("Todas"); }}>Ver todas as perguntas</button></div> : <div className="br-faq-stack">{filtered.map((faq) => { const isOpen = open === faq.question; return <article className={`br-faq ${isOpen ? "open" : ""}`} key={faq.question}><button type="button" className="br-faq-trigger" onClick={() => setOpen(isOpen ? null : faq.question)} aria-expanded={isOpen}><span><small>{faq.category}</small><b>{faq.question}</b></span><span className="br-faq-plus">{isOpen ? "−" : "+"}</span></button>{isOpen && <div className="br-faq-answer"><p>{faq.answer}</p>{faq.question === "Meu dinheiro está seguro?" && <button type="button" className="br-text-action" onClick={() => onNavigate("reservas")}>Ver como a segurança funciona <ArrowRight size={15} /></button>}{faq.question === "De onde vem a cotação do Bitcoin em reais?" && <button type="button" className="br-text-action" onClick={() => onNavigate("mercado")}>Abrir o gráfico do Bitcoin <ArrowRight size={15} /></button>}</div>}</article>; })}</div>}</section>
+        <section className="br-help-list"><div className="br-help-list-head"><div><span className="br-eyebrow">RESPOSTAS DIRETAS</span><h2>{filtered.length} {filtered.length === 1 ? "resposta para você" : "respostas para você"}</h2></div><span className="br-help-honesty"><HelpCircle size={15} /> Explicado com clareza</span></div>{filtered.length === 0 ? <div className="br-panel br-help-empty"><HelpCircle /><h3>Ainda não achamos essa resposta.</h3><p>Tente usar palavras como Pix, segurança, rendimento ou impostos. O atendimento humano ainda está indisponível nesta demonstração.</p><button type="button" className="br-outline" onClick={() => { setQuery(""); setCategory("Todas"); }}>Ver todas as perguntas</button></div> : <div className="br-faq-stack">{filtered.map((faq) => { const isOpen = open === faq.question; return <article className={`br-faq ${isOpen ? "open" : ""}`} key={faq.question}><button type="button" className="br-faq-trigger" onClick={() => setOpen(isOpen ? null : faq.question)} aria-expanded={isOpen}><span><small>{faq.category}</small><b>{faq.question}</b></span><span className="br-faq-plus">{isOpen ? "−" : "+"}</span></button>{isOpen && <div className="br-faq-answer"><p>{faq.answer}</p>{faq.question === "Meu dinheiro está seguro?" && <button type="button" className="br-text-action" onClick={() => onNavigate("reservas")}>Ver como a segurança funciona <ArrowRight size={15} /></button>}{faq.question === "De onde vem a cotação do Bitcoin em reais?" && <button type="button" className="br-text-action" onClick={() => onNavigate("mercado")}>Abrir o gráfico do Bitcoin <ArrowRight size={15} /></button>}</div>}</article>; })}</div>}</section>
       </div>
-      <section className="br-panel br-help-contact"><div className="br-help-contact-icon"><MessageCircleIcon /></div><div><span className="br-eyebrow">AINDA COM DÚVIDA?</span><h2>Fale com a gente, do seu jeito.</h2><p>Nosso atendimento será em português e sem pressa. A equipe pode explicar o produto, mas nunca vai prometer retorno nem pedir sua senha.</p></div><button className="br-primary" type="button" onClick={() => toast.success("Estamos por aqui!", { description: "O atendimento em português será conectado na próxima etapa." })}>Conversar com a equipe <ArrowRight size={16} /></button></section>
+      <section className="br-panel br-help-contact"><div className="br-help-contact-icon"><MessageCircleIcon /></div><div><span className="br-eyebrow">AINDA COM DÚVIDA?</span><h2>Atendimento humano</h2><p>A conversa com a equipe ainda não está disponível nesta versão demonstrativa. Consulte as respostas acima; nunca compartilhe sua senha.</p></div><button className="br-primary" type="button" disabled title="Atendimento humano ainda não disponível nesta demonstração">Indisponível nesta demonstração <ArrowRight size={16} /></button></section>
     </div>
   );
 }

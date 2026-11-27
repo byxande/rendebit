@@ -17,6 +17,7 @@ import {
   purchaseQuotes,
   purchases,
   redemptionQuotes,
+  redemptionPositionAllocations,
   redemptions,
   treasurySettings,
   users,
@@ -30,6 +31,11 @@ import {
   isValidStacksAddress,
 } from "./finance";
 import { sandboxProfitConversionQuoteProvider } from "./providers/sandbox";
+import {
+  calculateYieldExitAssessment,
+  type YieldAccrual,
+  type YieldPositionAllocation,
+} from "../shared/yieldLock";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -49,6 +55,22 @@ async function requireDb() {
   const db = await getDb();
   if (!db) throw new Error("Banco de dados indisponível.");
   return db;
+}
+
+function sumBtcAmounts(values: string[]) {
+  const scale = BigInt(100_000_000);
+  const sats = values.reduce((sum, value) => {
+    const match = value.match(/^(\d+)(?:\.(\d{1,8}))?$/);
+    if (!match) throw new Error(`Quantidade BTC inválida: ${value}`);
+    return (
+      sum +
+      BigInt(match[1]) * scale +
+      BigInt((match[2] ?? "").padEnd(8, "0"))
+    );
+  }, BigInt(0));
+  const whole = sats / scale;
+  const fraction = (sats % scale).toString().padStart(8, "0");
+  return `${whole}.${fraction}`;
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
@@ -109,7 +131,7 @@ export async function getTreasuryOwnerUserId(fallbackUserId: number) {
 
 export async function recordAuthEvent(input: {
   userId: number;
-  provider: "google" | "apple";
+  provider: "google" | "apple" | "github";
   eventType: "sign_in" | "sign_out";
 }) {
   const db = await getDb();
@@ -1213,28 +1235,97 @@ export async function listOperationalLedger() {
   return db.select().from(ledgerEntries).orderBy(desc(ledgerEntries.createdAt));
 }
 
-export async function getAvailableBtcBalance(userId: number) {
+async function loadYieldExitAssessment(
+  executor: any,
+  userId: number,
+  requestedBtc?: string | number
+) {
+  const [positionRows, redemptionRows, allocationRows, accrualRows] =
+    await Promise.all([
+      executor
+        .select({
+          id: purchases.id,
+          btcAmount: purchases.btcAmount,
+          settledAt: purchases.settledAt,
+          status: purchases.status,
+        })
+        .from(purchases)
+        .where(eq(purchases.userId, userId)),
+      executor
+        .select({
+          id: redemptions.id,
+          btcAmount: redemptions.btcAmount,
+          status: redemptions.status,
+          requestedAt: redemptions.requestedAt,
+        })
+        .from(redemptions)
+        .where(eq(redemptions.userId, userId)),
+      executor
+        .select({
+          redemptionId: redemptionPositionAllocations.redemptionId,
+          purchaseId: redemptionPositionAllocations.purchaseId,
+          principalBtcAmount: redemptionPositionAllocations.principalBtcAmount,
+          yieldBtcAmount: redemptionPositionAllocations.yieldBtcAmount,
+          forfeitedYieldBtcAmount:
+            redemptionPositionAllocations.forfeitedYieldBtcAmount,
+        })
+        .from(redemptionPositionAllocations)
+        .innerJoin(
+          redemptions,
+          eq(redemptions.id, redemptionPositionAllocations.redemptionId)
+        )
+        .where(eq(redemptions.userId, userId)),
+      executor
+        .select({
+          purchaseId: ledgerEntries.purchaseId,
+          amountBtc: ledgerEntries.amount,
+          direction: ledgerEntries.direction,
+        })
+        .from(ledgerEntries)
+        .where(
+          and(
+            eq(ledgerEntries.userId, userId),
+            eq(ledgerEntries.entryType, "yield_accrual"),
+            eq(ledgerEntries.currency, "BTC")
+          )
+        ),
+    ]);
+
+  const accruals: YieldAccrual[] = accrualRows
+    .filter((row: { purchaseId: number | null }) => row.purchaseId !== null)
+    .map((row: { purchaseId: number | null; amountBtc: string; direction: "credit" | "debit" }) => ({
+      purchaseId: row.purchaseId!,
+      amountBtc: row.amountBtc,
+      direction: row.direction,
+    }));
+  const priorAllocations: YieldPositionAllocation[] = allocationRows;
+
+  return calculateYieldExitAssessment({
+    positions: positionRows,
+    redemptions: redemptionRows,
+    priorAllocations,
+    accruals,
+    requestedBtc,
+  });
+}
+
+export async function getYieldLockSummary(userId: number) {
   const db = await requireDb();
-  const [purchaseRows, redemptionRows] = await Promise.all([
-    db
-      .select({ btcAmount: purchases.btcAmount, status: purchases.status })
-      .from(purchases)
-      .where(eq(purchases.userId, userId)),
-    db
-      .select({ btcAmount: redemptions.btcAmount, status: redemptions.status })
-      .from(redemptions)
-      .where(eq(redemptions.userId, userId)),
-  ]);
-  const acquiredBtc = purchaseRows
-    .filter(item => item.status === "settled")
-    .reduce((sum, item) => sum + Number(item.btcAmount), 0);
-  const unavailableBtc = redemptionRows
-    .filter(item => !["failed", "cancelled"].includes(item.status))
-    .reduce((sum, item) => sum + Number(item.btcAmount), 0);
-  return Math.max(
-    0,
-    Math.round((acquiredBtc - unavailableBtc) * 100_000_000) / 100_000_000
-  );
+  const assessment = await loadYieldExitAssessment(db, userId);
+  return {
+    availableBtc: Number(assessment.availableBtc),
+    redeemableWithoutForfeitureBtc: Number(
+      assessment.redeemableWithoutForfeitureBtc
+    ),
+    earlyExitPrincipalBtc: Number(assessment.earlyExitPrincipalBtc),
+    nextMaturityAt: assessment.nextMaturityAt,
+    lockPeriodDays: 90,
+  };
+}
+
+export async function getAvailableBtcBalance(userId: number) {
+  const assessment = await getYieldLockSummary(userId);
+  return assessment.availableBtc;
 }
 
 export async function createRedemptionQuote(input: {
@@ -1263,12 +1354,19 @@ export async function createRedemptionQuote(input: {
   if (existing) {
     if (existing.userId !== input.userId)
       throw new Error("Chave idempotente já pertence a outro usuário.");
-    return existing;
+    if (existing.btcAmount !== input.quote.btcAmount.toFixed(8))
+      throw new Error("Chave idempotente não corresponde à quantidade cotada.");
+    const lockPreview = await loadYieldExitAssessment(db, input.userId, existing.btcAmount);
+    return {
+      ...existing,
+      earlyExit: lockPreview.earlyExit,
+      earlyExitBtcAmount: lockPreview.earlyExitBtcAmount,
+      yieldForfeitedBtc: lockPreview.yieldForfeitedBtc,
+      nextMaturityAt: lockPreview.nextMaturityAt,
+    };
   }
-  const availableBtc = await getAvailableBtcBalance(input.userId);
-  if (input.quote.btcAmount > availableBtc)
-    throw new Error("Saldo disponível insuficiente para este resgate.");
 
+  const lockPreview = await loadYieldExitAssessment(db, input.userId, input.quote.btcAmount);
   await db.insert(redemptionQuotes).values({
     userId: input.userId,
     btcAmount: input.quote.btcAmount.toFixed(8),
@@ -1282,19 +1380,31 @@ export async function createRedemptionQuote(input: {
     idempotencyKey: input.idempotencyKey,
     expiresAt: input.expiresAt,
   });
-  return (
+  const stored = (
     await db
       .select()
       .from(redemptionQuotes)
       .where(eq(redemptionQuotes.idempotencyKey, input.idempotencyKey))
       .limit(1)
   )[0];
+  return {
+    ...stored,
+    earlyExit: lockPreview.earlyExit,
+    earlyExitBtcAmount: lockPreview.earlyExitBtcAmount,
+    yieldForfeitedBtc: lockPreview.yieldForfeitedBtc,
+    nextMaturityAt: lockPreview.nextMaturityAt,
+  };
 }
 
 export async function startSandboxRedemption(input: {
   userId: number;
   quoteId: number;
   idempotencyKey: string;
+  earlyExitAccepted: boolean;
+  exitPreview: {
+    earlyExitBtcAmount: string;
+    yieldForfeitedBtc: string;
+  };
 }) {
   const db = await requireDb();
   const existing = (
@@ -1307,9 +1417,12 @@ export async function startSandboxRedemption(input: {
   if (existing) {
     if (existing.userId !== input.userId || existing.quoteId !== input.quoteId)
       throw new Error("Chave idempotente não corresponde a este resgate.");
-    return existing;
+    return { ...existing, startedNow: false };
   }
 
+  // TiDB/MySQL may pin the default REPEATABLE READ snapshot before this
+  // transaction waits on the user lock. READ COMMITTED makes subsequent
+  // position and allocation reads observe the preceding committed reservation.
   return db.transaction(async tx => {
     await tx.execute(
       sql`SELECT id FROM users WHERE id = ${input.userId} FOR UPDATE`
@@ -1327,7 +1440,7 @@ export async function startSandboxRedemption(input: {
         concurrentExisting.quoteId !== input.quoteId
       )
         throw new Error("Chave idempotente não corresponde a este resgate.");
-      return concurrentExisting;
+      return { ...concurrentExisting, startedNow: false };
     }
     const quote = (
       await tx
@@ -1360,26 +1473,24 @@ export async function startSandboxRedemption(input: {
       throw new Error("Conta Pix de mesma titularidade não verificada.");
     }
 
-    const purchaseRows = await tx
-      .select({ btcAmount: purchases.btcAmount, status: purchases.status })
-      .from(purchases)
-      .where(eq(purchases.userId, input.userId));
-    const redemptionRows = await tx
-      .select({ btcAmount: redemptions.btcAmount, status: redemptions.status })
-      .from(redemptions)
-      .where(eq(redemptions.userId, input.userId));
-    const acquiredBtc = purchaseRows
-      .filter(item => item.status === "settled")
-      .reduce((sum, item) => sum + Number(item.btcAmount), 0);
-    const unavailableBtc = redemptionRows
-      .filter(item => !["failed", "cancelled"].includes(item.status))
-      .reduce((sum, item) => sum + Number(item.btcAmount), 0);
-    const availableBtc = Math.max(
-      0,
-      Math.round((acquiredBtc - unavailableBtc) * 100_000_000) / 100_000_000
+    const exitAssessment = await loadYieldExitAssessment(
+      tx,
+      input.userId,
+      quote.btcAmount
     );
-    if (Number(quote.btcAmount) > availableBtc)
-      throw new Error("Saldo disponível mudou. Gere uma nova cotação.");
+    if (
+      exitAssessment.earlyExitBtcAmount !== input.exitPreview.earlyExitBtcAmount ||
+      exitAssessment.yieldForfeitedBtc !== input.exitPreview.yieldForfeitedBtc
+    ) {
+      throw new Error(
+        "O saldo ou o rendimento acumulado mudou desde a cotação. Gere uma nova cotação e revise novamente antes de confirmar."
+      );
+    }
+    if (exitAssessment.earlyExit && !input.earlyExitAccepted) {
+      throw new Error(
+        "Este resgate sai antes dos 90 dias. Confirme que aceita perder todo o rendimento acumulado dos lotes antecipados."
+      );
+    }
 
     await tx.insert(redemptions).values({
       userId: input.userId,
@@ -1391,21 +1502,41 @@ export async function startSandboxRedemption(input: {
       conversionPixFeeBrl: quote.conversionPixFeeBrl,
       netBrl: quote.netBrl,
       pixDestinationMasked: profile.pixAccountMasked,
+      earlyExitAccepted: exitAssessment.earlyExit && input.earlyExitAccepted,
+      earlyExitPrincipalBtc: exitAssessment.earlyExitBtcAmount,
+      yieldForfeitedBtc: exitAssessment.yieldForfeitedBtc,
       status: "processing",
       stage: "reserved",
     });
-    await tx
-      .update(redemptionQuotes)
-      .set({ status: "confirmed" })
-      .where(eq(redemptionQuotes.id, quote.id));
-    return (
+    const savedRedemption = (
       await tx
         .select()
         .from(redemptions)
         .where(eq(redemptions.externalReference, input.idempotencyKey))
         .limit(1)
     )[0];
-  });
+    if (!savedRedemption)
+      throw new Error("Falha ao reservar a posição do cliente.");
+    if (exitAssessment.allocations.length > 0) {
+      await tx.insert(redemptionPositionAllocations).values(
+        exitAssessment.allocations.map(allocation => ({
+          redemptionId: savedRedemption.id,
+          purchaseId: allocation.purchaseId,
+          principalBtcAmount: allocation.principalBtcAmount,
+          yieldBtcAmount: allocation.yieldBtcAmount,
+          forfeitedYieldBtcAmount: allocation.forfeitedYieldBtcAmount,
+          earlyExit: allocation.earlyExit,
+          maturityAt: allocation.maturityAt,
+          idempotencyKey: `${input.idempotencyKey}:purchase-${allocation.purchaseId}`,
+        }))
+      );
+    }
+    await tx
+      .update(redemptionQuotes)
+      .set({ status: "confirmed" })
+      .where(eq(redemptionQuotes.id, quote.id));
+    return { ...savedRedemption, startedNow: true };
+  }, { isolationLevel: "read committed" });
 }
 
 export async function advanceSandboxRedemption(input: {
@@ -1476,25 +1607,93 @@ export async function settleSandboxRedemption(input: {
             eq(redemptions.userId, input.userId)
           )
         )
-        .limit(1)
+      .limit(1)
     )[0];
     if (!redemption) throw new Error("Resgate não encontrado.");
     if (redemption.status === "settled") return redemption;
     if (redemption.status !== "processing" || redemption.stage !== "pix")
       throw new Error("Resgate não pode ser liquidado no estado atual.");
 
-    await tx.insert(ledgerEntries).values([
-      {
+    const allocations = await tx
+      .select()
+      .from(redemptionPositionAllocations)
+      .where(eq(redemptionPositionAllocations.redemptionId, redemption.id));
+    const positionExitEntries = allocations
+      .filter(allocation => Number(allocation.principalBtcAmount) > 0)
+      .map(allocation => ({
         userId: input.userId,
+        purchaseId: allocation.purchaseId,
         redemptionId: redemption.id,
-        entryType: "yield_exit",
-        direction: "debit",
+        entryType: "yield_exit" as const,
+        direction: "debit" as const,
         account: "customer_btc_position",
-        currency: "BTC",
-        amount: redemption.btcAmount,
-        idempotencyKey: `${input.idempotencyKey}:position-exit`,
-        metadata: JSON.stringify({ mode: "sandbox" }),
-      },
+        currency: "BTC" as const,
+        amount: allocation.principalBtcAmount,
+        idempotencyKey: `${input.idempotencyKey}:principal-exit-${allocation.purchaseId}`,
+        metadata: JSON.stringify({
+          mode: "sandbox",
+          lockPeriodDays: 90,
+          earlyExit: allocation.earlyExit,
+          maturityAt: allocation.maturityAt?.toISOString() ?? null,
+        }),
+      }));
+    // Legacy in-flight requests keep their original terms and principal-only
+    // accounting; no retroactive forfeiture without explicit consent.
+    const legacyPositionExitEntries = allocations.length === 0 ? [{
+      userId: input.userId,
+      redemptionId: redemption.id,
+      entryType: "yield_exit" as const,
+      direction: "debit" as const,
+      account: "customer_btc_position",
+      currency: "BTC" as const,
+      amount: redemption.btcAmount,
+      idempotencyKey: `${input.idempotencyKey}:position-exit`,
+      metadata: JSON.stringify({ mode: "sandbox", legacy: true }),
+    }] : [];
+    const paidYieldEntries = allocations
+      .filter(allocation => Number(allocation.yieldBtcAmount) > 0)
+      .map(allocation => ({
+        userId: input.userId,
+        purchaseId: allocation.purchaseId,
+        redemptionId: redemption.id,
+        entryType: "yield_exit" as const,
+        direction: "debit" as const,
+        account: "customer_yield_accrued",
+        currency: "BTC" as const,
+        amount: allocation.yieldBtcAmount,
+        idempotencyKey: `${input.idempotencyKey}:yield-paid-${allocation.purchaseId}`,
+        metadata: JSON.stringify({
+          mode: "sandbox",
+          lockPeriodDays: 90,
+          earlyExit: false,
+          maturityAt: allocation.maturityAt?.toISOString() ?? null,
+        }),
+      }));
+    const forfeitedYieldEntries = allocations
+      .filter(allocation => Number(allocation.forfeitedYieldBtcAmount) > 0)
+      .map(allocation => ({
+        userId: input.userId,
+        purchaseId: allocation.purchaseId,
+        redemptionId: redemption.id,
+        entryType: "yield_exit" as const,
+        direction: "debit" as const,
+        account: "customer_yield_accrued",
+        currency: "BTC" as const,
+        amount: allocation.forfeitedYieldBtcAmount,
+        idempotencyKey: `${input.idempotencyKey}:yield-forfeited-${allocation.purchaseId}`,
+        metadata: JSON.stringify({
+          mode: "sandbox",
+          lockPeriodDays: 90,
+          earlyExit: true,
+          reason: "early_exit_before_90_days",
+          maturityAt: allocation.maturityAt?.toISOString() ?? null,
+        }),
+      }));
+    await tx.insert(ledgerEntries).values([
+      ...legacyPositionExitEntries,
+      ...positionExitEntries,
+      ...paidYieldEntries,
+      ...forfeitedYieldEntries,
       {
         userId: input.userId,
         redemptionId: redemption.id,

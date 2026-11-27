@@ -1,0 +1,1 @@
+ALTER TABLE `auth_events` MODIFY COLUMN `provider` enum('google','apple','github') NOT NULL;

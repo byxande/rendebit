@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import { COOKIE_NAME } from "../shared/const";
 import type { TrpcContext } from "./_core/context";
@@ -42,13 +42,19 @@ function createAuthContext(): { ctx: TrpcContext; clearedCookies: CookieCall[] }
 }
 
 describe("auth.logout", () => {
-  it("expõe somente Google e Apple como métodos de entrada", async () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("expõe Google, Apple e GitHub sem fingir configuração GitHub ausente", async () => {
+    vi.stubEnv("GITHUB_CLIENT_ID", "");
+    vi.stubEnv("GITHUB_CLIENT_SECRET", "");
+    vi.stubEnv("GITHUB_OAUTH_CALLBACK_URLS", "");
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
 
     await expect(caller.auth.providers()).resolves.toEqual({
-      mode: "managed_oauth",
-      providers: ["google", "apple"],
+      mode: "hybrid_oauth",
+      providers: ["google", "apple", "github"],
+      githubConfigured: false,
       passwordStoredByRendeBit: false,
     });
   });

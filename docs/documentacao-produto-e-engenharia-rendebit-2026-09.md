@@ -1,7 +1,7 @@
 # RendeBit — documentação mestre de produto e engenharia
 
-**Versão:** 1.0  
-**Data de referência:** 9 de setembro de 2026  
+**Versão:** 1.1
+**Data de referência:** 27 de novembro de 2026
 **Responsável pelo documento:** Manus AI  
 **Estado do produto:** sandbox/testnet; **NO-GO para dinheiro real, custódia real, mainnet e oferta comercial de rendimento**
 
@@ -58,11 +58,13 @@ Os critérios abaixo usam uma forma simplificada de Gherkin. Cada história só 
 
 ### US-01 — Autenticação social segura
 
-**Como** pessoa residente no Brasil, **quero** entrar com Google/Gmail ou Apple, **para** não criar mais uma senha.
+**Como** pessoa residente no Brasil, **quero** entrar com Google/Gmail, Apple ou GitHub em uma janela popup, **para** não criar mais uma senha.
 
 **Critérios de aceite:**
 
-- **Dado** que estou na tela de acesso, **quando** escolho Google ou Apple, **então** o fluxo usa o portal OAuth gerenciado, `state` e `nonce` de uso único, redirect URI compatível e sessão segura.
+- **Dado** que estou na tela de acesso, **quando** escolho Google ou Apple, **então** o fluxo usa o portal OAuth gerenciado em popup, `state` e `nonce` de uso único, canal/origem validados e sessão segura.
+- **Dado** que escolho GitHub, **quando** inicio a entrada, **então** o fluxo usa OAuth Apps oficial do GitHub, callback completo em allowlist exata, nonce validado antes da troca do código e só associa email marcado como verificado pelo GitHub.
+- **Dado** que o GitHub ainda não possui credenciais ou callbacks cadastrados no ambiente, **quando** tento entrar, **então** recebo uma mensagem legível de indisponibilidade, sem callback aberto ou troca de código.
 - **Dado** que o callback recebe state inválido, expirado ou reutilizado, **quando** o backend processa o retorno, **então** a sessão não é criada e o evento é registrado sem expor detalhes sensíveis.
 - **Dado** que a autenticação falha, **quando** volto à aplicação, **então** vejo mensagem em pt-BR, foco visível e próximo passo sem revelar token ou causa interna.
 - **Dado** que a pessoa encerra a sessão, **quando** seleciona sair, **então** o cookie é revogado e o evento de logout é auditado.
@@ -136,6 +138,9 @@ A implementação atual vincula o endereço público aos eventos de liquidação
 **Critérios de aceite:**
 
 - **Dado** que solicito resgate, **quando** recebo a cotação, **então** vejo bruto, taxas, líquido, prazo, conta mascarada, titularidade e validade.
+- **Dado** que cada aporte inicia prazo obrigatório de 90 dias em sua ativação confirmada (`settledAt`), **quando** peço saída antes do vencimento, **então** posso retirar o principal sujeito à liquidez, mas perco integralmente o rendimento acumulado do lote antecipado e preciso aceitar essa condição explicitamente antes da reserva.
+- **Dado** que o lote completa 90 dias, **quando** solicito seu principal e rendimento contabilizado, **então** o rendimento fica resgatável sem a penalidade de saída antecipada; o limite de vencimento é inclusivo.
+- **Dado** que o estado dos lotes muda entre cotação e confirmação, **quando** o backend reserva o saldo, **então** recalcula elegibilidade e alocações FIFO dentro da transação e rejeita saída antecipada sem aceite.
 - **Dado** que a cotação expirou, **quando** confirmo, **então** o backend bloqueia o resgate e exige nova cotação.
 - **Dado** que o saldo é reservado, **quando** uma etapa posterior falha, **então** a reserva é revertida ou encaminhada para revisão manual com lançamento compensatório.
 - **Dado** que o Pix foi liquidado, **quando** consulto o histórico, **então** vejo status, referência, valor e recibo demonstrativo em PDF.
@@ -177,7 +182,7 @@ A implementação atual vincula o endereço público aos eventos de liquidação
 
 | ID | Requisito | Prioridade | Estado em 09/09/2026 |
 |---|---|---:|---|
-| RF-01 | Autenticação social Google/Apple com sessão protegida | P0 | Parcialmente implementado em sandbox |
+| RF-01 | Autenticação social Google/Apple/GitHub com sessão protegida | P0 | Google/Apple pelo portal gerenciado e GitHub por callback oficial; credenciais GitHub ainda pendentes |
 | RF-02 | Onboarding Brasil-first com CPF mascarado e titularidade Pix | P0 | Sandbox |
 | RF-03 | Depósito Pix com QR, Copia e Cola, expiração e idempotência | P0 | Demonstrativo |
 | RF-04 | Compra BRL→BTC com cotação, taxa, spread e validade | P0 | Sandbox |
@@ -263,7 +268,7 @@ A linguagem deve usar frases curtas, voz ativa, valores em BRL e termos técnico
 | Frontend | React 19, TypeScript, Vite, Tailwind 4, CSS customizado, React Query, wouter, Radix/shadcn |
 | Backend | Node.js, Express 4, tRPC 11, TypeScript |
 | Dados | MySQL/TiDB, Drizzle ORM/Kit, migrações SQL versionadas |
-| Auth | Manus OAuth gerenciado, Google/Apple, cookie de sessão HttpOnly |
+| Auth | OAuth híbrido: Manus gerenciado para Google/Apple e OAuth App oficial para GitHub; sessão HttpOnly |
 | Blockchain | `@stacks/connect`, `@stacks/transactions`, C32, Stacks testnet com gates |
 | Testes | Vitest, testes unitários de finanças, providers, orquestradores e banco |
 | Operação | Painel `/operacao`, reconciliação diária sandbox, tesouraria com dupla aprovação |
@@ -522,10 +527,33 @@ Adicionar `organizationId`, isolamento de dados, administradores por organizaç�
 
 ---
 
+## 18. Registro técnico — 27 de novembro de 2026
+
+### Lock por aporte e resgate antecipado
+
+O prazo obrigatório de 90 dias é calculado individualmente por aporte a partir de `purchases.settledAt`, incluindo o dia de vencimento. Resgates são alocados em FIFO. Antes do vencimento, o cliente pode retirar o principal sujeito à liquidez, mas perde integralmente o rendimento acumulado dos lotes tocados; o aceite é explícito, associado à prévia e recalculado sob bloqueio transacional antes da reserva. A confirmação confere novamente os valores aceitos. Retentativas de provider não repetem execução; resposta incerta conserva a reserva para revisão manual. Migração 0016 e testes SQL opt-in foram aplicados e aprovados no banco sandbox. Isso não garante liquidez nem altera os riscos de estratégias externas.
+
+### OAuth híbrido e popup
+
+Google e Apple continuam no callback OAuth gerenciado da Manus, agora com fluxo popup opt-in que valida origem, janela, provedor e canal; login antigo sem provedor continua usando navegação de página. GitHub usa OAuth App oficial, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` e `GITHUB_OAUTH_CALLBACK_URLS` no servidor. A variável de callbacks é uma lista CSV de URLs completas e exatas, sem wildcard; deve incluir a origem real do ambiente. O callback valida o nonce antes de trocar o código e associa somente email verificado. A migração 0017 ampliando `auth_events.provider` para GitHub foi aplicada apenas ao banco sandbox. As credenciais GitHub ainda não foram fornecidas no formulário seguro; portanto o endpoint permanece fechado e a entrada GitHub real não foi validada ponta a ponta. Registrar somente a URI do ambiente que está sendo configurado no OAuth App, sem presumir que sandbox e domínio publicado compartilhem callback.
+
+### UX para iniciantes
+
+A revisão de novembro separa principal, rendimento em BTC e equivalente de referência em BRL, destaca os 90 dias por aporte, esclarece que a cotação não é reserva, exige nova revisão/aceites após mudanças e reduz linguagem técnica de lote, saldo, histórico e rede. Estados de revisão manual orientam a não repetir o pedido; funcionalidades não conectadas, como atendimento e PDF fiscal, são mostradas como indisponíveis em vez de simular sucesso. O relatório com tabela Antes/Depois está em `docs/revisao-ux-rendebit-2026-11.md`.
+
+### cbBTC e Coinbase
+
+O relatório `docs/analise-cbbtc-coinbase-rendebit-2026-11-26.md` distingue wrapper cbBTC, collateral, dívida USDC, supply de USDC e posição long alavancada. cbBTC não gera rendimento sozinho. A consulta não confirmou elegibilidade de residentes brasileiros para Coinbase Borrow; o anúncio de DeFi Earn USDC no Brasil diz respeito a supply, não ao acesso a empréstimo. A conclusão é não integrar Borrow alavancado ao principal dos clientes sem elegibilidade e termos oficiais, parâmetros concretos de risco, liquidação, liquidez e consentimento apropriado. Nenhuma conta, carteira, operação ou ativo foi acessado.
+
+### Revisores e evidência de validação
+
+Foram configurados quatro revisores acionados por eventos de push para `main` no GitHub — segurança, UX, desempenho e backend — com escopo de leitura/testes e proibição de editar, fazer commit/push, deploy ou operar fundos. São revisões disparadas por evento, não monitoramento contínuo nem pentest permanente; perfis reutilizáveis independentes não foram criados/confirmados. Validação sandbox em 27/11/2026: `pnpm check` aprovado; suíte geral aprovada com 172 testes e 12 SQL opt-in pulados; integração SQL do lock 7/7; build concluído, com alerta de chunks JavaScript acima de 500 kB; preview visual em desktop 1440×900 e mobile 390×844. Login real GitHub permanece pendente de credenciais e teste com provedor. Não foi executado benchmark de desempenho nem pentest independente; essas verificações seguem como gates distintos.
+
 ## Registro de atualização
 
 | Versão | Data | Alteração |
 |---|---|---|
 | 1.0 | 09/09/2026 | Documento mestre inicial com produto, histórias de usuário, critérios de aceite, arquitetura atual, padrões de segurança/API/acessibilidade, governança, riscos e gates de produção |
+| 1.1 | 27/11/2026 | Registra lock de 90 dias por aporte e saída antecipada com perda do rendimento do lote, OAuth popup híbrido com GitHub fail-closed, UX iniciante, análise cbBTC/Coinbase e revisores acionados por push |
 
 **Nota de manutenção:** toda alteração de parceiro, rede, token, contrato, modelo de custódia, limite financeiro, política de dados ou claim comercial deve reabrir o threat model, revisar as histórias afetadas e atualizar este documento antes do release.
